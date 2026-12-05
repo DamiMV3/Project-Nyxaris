@@ -1285,6 +1285,33 @@ pub(crate) fn asked(start: usize, end: usize) -> Option<(u64, Vec<(usize, u64)>)
     j.ahead.holds(first, last).then(|| (j.ahead_asked, j.notes.range(first, last)))
 }
 
+/// From a standing write-watch query, return only the journal entries
+/// newer than the mirror. No clean-page history is materialized.
+pub(crate) fn asked_newer(first: usize, taken: &[u64]) -> Option<(u64, Vec<usize>)> {
+    journal().asked_newer(first, taken)
+}
+
+impl Journal {
+    fn asked_newer(&self, first: usize, taken: &[u64]) -> Option<(u64, Vec<usize>)> {
+        let last = first + taken.len();
+        if !self.ahead.holds(first, last) {
+            return None;
+        }
+        let floor = taken.iter().copied().min().filter(|&floor| floor != 0)?;
+        let mut stale = Vec::new();
+        self.notes.all_newer(first, last, floor, |page, write| {
+            if write > taken[page - first] {
+                stale.push(page);
+            }
+            true
+        });
+        if pieces(first, last).is_none() {
+            stale.sort_unstable();
+        }
+        Some((self.ahead_asked, stale))
+    }
+}
+
 /// The pages of `[start, end)` (whole pages) as last written, for pages
 /// written since tracking began: `(page number, asking)` in page order, and
 /// this asking's number, which is higher than any in the list but those the

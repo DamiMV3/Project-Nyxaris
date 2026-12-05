@@ -5627,17 +5627,33 @@ impl Shadow {
             // of view memory, which is guarded and not write-watched, and
             // those were all of run 99's cases: the flights were settled
             // 4-5 times a frame for "0 pages looked at".
-            let Some((now, written)) = crate::watch::writes(a, e, true) else {
-                note_stale(1);
-                return true;
-            };
-            let stale: Vec<usize> = {
+            // Check the journal only when it already covers these pages.
+            // Under-flight merging needs full page generations, so partial
+            // ranged refreshes cannot satisfy this check.
+            let mut planned = None;
+            if crate::toggled!("LEONIDA_FLIGHT_DIRTY_JOURNAL") {
                 let copied = self.copied.read().unwrap_or_else(|e| e.into_inner());
-                if refresh_dirty() {
+                let (first, last) = (a / PAGE, e.div_ceil(PAGE));
+                let (lo, hi) = (first - base, last - base);
+                let covered = copied.range_all_copied(lo, hi - 1);
+                if covered && refresh_dirty() {
+                    planned = crate::watch::asked_newer(first, &copied.pages[lo..hi]);
+                }
+            }
+            let (now, stale) = if let Some(plan) = planned {
+                plan
+            } else {
+                let Some((now, written)) = crate::watch::writes(a, e, true) else {
+                    note_stale(1);
+                    return true;
+                };
+                let copied = self.copied.read().unwrap_or_else(|e| e.into_inner());
+                let stale = if refresh_dirty() {
                     copied.stale_pages_in(base, a, e, &written)
                 } else {
                     stale_pages_in(base, &copied.pages, a, e, &written)
-                }
+                };
+                (now, stale)
             };
             if stale.is_empty() {
                 continue;
