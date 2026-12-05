@@ -5552,10 +5552,19 @@ impl Shadow {
         }
         let base = start / PAGE;
         let copied = self.copied.read().unwrap_or_else(|e| e.into_inner());
-        busy.into_iter().any(|(a, e)| match crate::watch::asked(a, e) {
-            Some((_, written)) if refresh_dirty() => copied.has_stale_in(base, a, e, &written),
-            Some((_, written)) => !stale_pages_in(base, &copied.pages, a, e, &written).is_empty(),
-            None => true,
+        busy.into_iter().any(|(a, e)| {
+            if refresh_dirty() && crate::toggled!("LEONIDA_FLIGHT_DIRTY_JOURNAL") {
+                let (page, taken, complete) = match copied.span(base, a, e) {
+                    Some((lo, hi)) => (base + lo, &copied.pages[lo..=hi], copied.range_all_copied(lo, hi)),
+                    None => (base, &copied.pages[..0], true),
+                };
+                return crate::watch::asked_stale(a, e, page, taken, complete).unwrap_or(true);
+            }
+            match crate::watch::asked(a, e) {
+                Some((_, written)) if refresh_dirty() => copied.has_stale_in(base, a, e, &written),
+                Some((_, written)) => !stale_pages_in(base, &copied.pages, a, e, &written).is_empty(),
+                None => true,
+            }
         })
     }
 

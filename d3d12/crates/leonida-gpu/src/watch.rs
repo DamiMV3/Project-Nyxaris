@@ -1285,6 +1285,24 @@ pub(crate) fn asked(start: usize, end: usize) -> Option<(u64, Vec<(usize, u64)>)
     j.ahead.holds(first, last).then(|| (j.ahead_asked, j.notes.range(first, last)))
 }
 
+/// Test a mirror's freshness without collecting or sorting journal entries.
+pub(crate) fn asked_stale(start: usize, end: usize, base: usize, taken: &[u64], complete: bool) -> Option<bool> {
+    let (first, last) = (start / PAGE, end.div_ceil(PAGE));
+    let j = journal();
+    if !j.ahead.holds(first, last) {
+        return None;
+    }
+    if !complete {
+        return Some(true);
+    }
+    let floor = taken.iter().copied().min().unwrap_or(u64::MAX);
+    Some(!j.notes.all_newer(first, last, floor, |page, write| {
+        page.checked_sub(base)
+            .and_then(|index| taken.get(index))
+            .is_none_or(|&copied| write <= copied)
+    }))
+}
+
 /// From a standing write-watch query, return only the journal entries
 /// newer than the mirror. No clean-page history is materialized.
 pub(crate) fn asked_newer(first: usize, taken: &[u64]) -> Option<(u64, Vec<usize>)> {
